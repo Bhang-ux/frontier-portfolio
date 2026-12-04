@@ -275,7 +275,18 @@ export const fundId = (code: number) => `MF${code}`;
  * AMFI category, fund house, latest NAV, previous NAV, NAV date (YYYY-MM-DD),
  * 1-year return, 1 if a daily history is published].
  */
-export type FundRow = [number, string, 'D' | 'R', string, string, number, number | null, string, number | null, 0 | 1];
+export type FundRow = [
+  number,
+  string,
+  'D' | 'R',
+  string,
+  string,
+  number,
+  number | null,
+  string,
+  number | null,
+  0 | 1,
+];
 
 export interface FundCatalog {
   generatedAt: string;
