@@ -136,8 +136,8 @@ if (typeof document !== 'undefined') {
 
 /**
  * Instant prices on page load, before the stream connects or the next
- * pipeline run: Binance's REST ticker (crypto, PAX Gold) and the ECB's latest
- * USD/INR fixing via Frankfurter. Both allow browser requests (CORS).
+ * pipeline run: Binance's REST ticker (crypto, PAX Gold), which allows browser
+ * requests (CORS). USD/INR comes from the pipeline: the ECB feed blocks browsers.
  */
 let snapshotFetchedAt = 0;
 async function fetchSnapshotPrices() {
@@ -165,28 +165,7 @@ async function fetchSnapshotPrices() {
       emit();
     })
     .catch(() => {});
-  // Only /latest sends CORS headers. Its change is measured against the
-  // pipeline's own USD/INR close (see liveChange), so no history call is needed.
-  const fx = fetch('https://api.frankfurter.app/latest?from=USD&to=INR')
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j: { date?: string; rates?: { INR?: number } } | null) => {
-      const price = j?.rates?.INR;
-      if (!price || !j?.date) return;
-      ticks = {
-        ...ticks,
-        USDINR: {
-          price,
-          open24h: NaN,
-          changePct24h: NaN,
-          ts: Date.parse(`${j.date}T14:15:00Z`),
-          window: '',
-          day: j.date,
-        },
-      };
-      emit();
-    })
-    .catch(() => {});
-  await Promise.all([crypto, fx]);
+  await crypto;
 }
 
 function subscribe(cb: () => void) {
