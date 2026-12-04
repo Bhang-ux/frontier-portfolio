@@ -23,11 +23,11 @@ test.describe('core user journeys', () => {
     // nothing is added until the amount is confirmed
     await expect(page.getByRole('dialog', { name: 'Confirm new holding' })).toBeVisible();
     await expect(page.getByLabel('Amount in Solana')).toHaveCount(0);
-    const total = Number(await page.getByLabel('Total portfolio value').inputValue());
+    const total = Number((await page.getByTestId('portfolio-total').innerText()).replace(/\D/g, ''));
     await page.getByLabel('Amount invested in the new holding').fill('2500');
     await page.getByRole('button', { name: /Confirm & add/ }).click();
     await expect(page.getByLabel('Amount in Solana')).toHaveValue('2500');
-    await expect(page.getByLabel('Total portfolio value')).toHaveValue(String(total + 2500));
+    await expect(page.getByTestId('portfolio-total')).toHaveText((total + 2500).toLocaleString('en-IN'));
   });
 
   test('optimizer draws the efficient frontier and proposes trades', async ({ page }) => {
@@ -102,7 +102,6 @@ test.describe('core user journeys', () => {
     await page.goto(`portfolio#p=${code}`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Shared test');
     await expect(page.getByLabel('Amount in US Large Caps')).toHaveValue('700');
-    await page.getByRole('radio', { name: '% Weight' }).click();
-    await expect(page.getByLabel('Weight of US Large Caps in percent')).toHaveValue('70');
+    await expect(page.getByLabel('Share of US Large Caps')).toHaveText('70.0%');
   });
 });

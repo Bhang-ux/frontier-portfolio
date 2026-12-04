@@ -9,7 +9,7 @@ import { useDebounced } from '@/lib/hooks';
 import { BENCHMARK, assetInfo, normalized, useSeriesInputs } from '@/lib/portfolio';
 import { usePortfolios, useSettings, type ReturnModel } from '@/lib/store';
 import { useOptimization, useWalkForward } from '@/lib/worker';
-import { money, number, pct, seriesColor, signedPct } from '@/lib/format';
+import { money, number, pct, seriesColor } from '@/lib/format';
 import type { OptimizeRequest } from '@/workers/quant.worker';
 import { FrontierChart } from '@/components/charts/FrontierChart';
 import { ChartCard } from '@/components/charts/charts';
@@ -567,7 +567,7 @@ function OptimizeView({ data }: { data: MarketData }) {
               <Card className="card-pad">
                 <CardHeader
                   title={`Result: ${chosen.label}`}
-                  subtitle="Expected figures are estimates from history, not promises."
+                  subtitle={`The same ${money(p.amount, base, 0)} you hold today, redistributed across your assets. Expected figures are estimates from history, not promises.`}
                   right={
                     <div className="flex flex-wrap gap-2">
                       <button className="btn-ghost !py-1.5 text-[13px]" onClick={() => apply(true)}>
@@ -638,7 +638,7 @@ function OptimizeView({ data }: { data: MarketData }) {
                         <th className="px-3 py-2 font-medium">Asset</th>
                         <th className="px-3 py-2 text-right font-medium">Now</th>
                         <th className="px-3 py-2 text-right font-medium">Suggested</th>
-                        <th className="w-[38%] px-3 py-2 font-medium">Change</th>
+                        <th className="w-[34%] px-3 py-2 font-medium">Move</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -660,8 +660,14 @@ function OptimizeView({ data }: { data: MarketData }) {
                                 {names(r.id)}
                               </span>
                             </td>
-                            <td className="num px-3 py-2 text-right text-ink-2">{pct(r.now, 1)}</td>
-                            <td className="num px-3 py-2 text-right font-semibold">{pct(r.to, 1)}</td>
+                            <td className="num px-3 py-2 text-right text-ink-2">
+                              {money(r.now * p.amount, base, 0)}
+                              <div className="text-[11px] text-ink-3">{pct(r.now, 1)}</div>
+                            </td>
+                            <td className="num px-3 py-2 text-right font-semibold">
+                              {money(r.to * p.amount, base, 0)}
+                              <div className="text-[11px] font-normal text-ink-3">{pct(r.to, 1)}</div>
+                            </td>
                             <td className="px-3 py-2">
                               <div className="flex items-center gap-2">
                                 <div className="relative h-2 flex-1 rounded-full bg-surface-3">
@@ -676,7 +682,7 @@ function OptimizeView({ data }: { data: MarketData }) {
                                 </div>
                                 <span
                                   className={cx(
-                                    'num w-14 text-right text-xs font-semibold',
+                                    'num w-24 text-right text-xs font-semibold',
                                     r.to > r.now + 1e-4
                                       ? 'text-pos'
                                       : r.to < r.now - 1e-4
@@ -684,7 +690,8 @@ function OptimizeView({ data }: { data: MarketData }) {
                                         : 'text-ink-3',
                                   )}
                                 >
-                                  {signedPct(r.to - r.now, 1).replace('%', ' pp')}
+                                  {r.to >= r.now ? '+' : '−'}
+                                  {money(Math.abs(r.to - r.now) * p.amount, base, 0)}
                                 </span>
                               </div>
                             </td>

@@ -31,6 +31,9 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // A new deploy takes over open tabs immediately (see main.tsx reload).
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
         globIgnores: ['**/data/**'],
         navigateFallbackDenylist: [/\/data\//],
