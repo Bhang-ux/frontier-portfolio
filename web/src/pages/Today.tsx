@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import type { AssetSnapshot, MarketSummary } from '@frontier/contracts';
 import { useHistories, useIntraday, useMarketData } from '@/lib/data';
-import { useLiveTicks } from '@/lib/live';
+import { liveChange, useLiveTicks } from '@/lib/live';
 import { fmtChange, fmtPrice, pct, signedPct, timeAgo } from '@/lib/format';
 import { Card, CardHeader, Delta, Segmented, cx } from '@/components/ui/primitives';
 import { AssetName, DataState, RegimePill, SectionTitle, SignalBadge } from '@/components/domain/common';
@@ -34,9 +34,7 @@ function useLiveAsset(a: AssetSnapshot | undefined) {
     ...a,
     quote: {
       ...a.quote,
-      price: t.price,
-      changePct: t.changePct24h,
-      change: t.price - t.open24h,
+      ...liveChange(a.quote, t),
       window: t.window,
     },
   };

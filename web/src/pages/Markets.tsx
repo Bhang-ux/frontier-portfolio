@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { AssetSnapshot } from '@frontier/contracts';
 import { useMarketData } from '@/lib/data';
-import { useLiveTicks } from '@/lib/live';
+import { liveChange, useLiveTicks } from '@/lib/live';
 import { useSettings } from '@/lib/store';
 import { fmtChange, fmtPrice, number, pct, signedPct, tone } from '@/lib/format';
 import { Sparkline } from '@/components/charts/charts';
@@ -186,9 +186,7 @@ export default function MarketsPage() {
             <tbody>
               {rows.map((a) => {
                 const t = live[a.meta.id];
-                const shown = t
-                  ? { ...a, quote: { ...a.quote, price: t.price, changePct: t.changePct24h } }
-                  : a;
+                const shown = t ? { ...a, quote: { ...a.quote, ...liveChange(a.quote, t) } } : a;
                 return (
                   <tr
                     key={a.meta.id}

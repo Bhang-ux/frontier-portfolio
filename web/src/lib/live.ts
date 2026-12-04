@@ -16,6 +16,23 @@ export interface LiveTick {
   ts: number;
   /** Suffix for the change: ' 24h' for crypto, '' for FX (vs previous fixing). */
   window?: string;
+  /** For daily fixings (FX): the fixing date, YYYY-MM-DD. */
+  day?: string;
+}
+
+/**
+ * Price and change to show for an asset with a live tick. Crypto ticks carry
+ * their own 24 h change; an FX fixing is compared with the snapshot — against
+ * its last close if the fixing is newer, else against the close before.
+ */
+export function liveChange(
+  q: { price: number; previousClose: number; asOf: string },
+  t: LiveTick,
+): { price: number; changePct: number; change: number } {
+  if (Number.isFinite(t.changePct24h))
+    return { price: t.price, changePct: t.changePct24h, change: t.price - t.open24h };
+  const base = t.day && t.day > q.asOf.slice(0, 10) ? q.price : q.previousClose;
+  return { price: t.price, changePct: base > 0 ? t.price / base - 1 : 0, change: t.price - base };
 }
 
 const STREAMS: Record<string, string> = {
@@ -148,24 +165,22 @@ async function fetchSnapshotPrices() {
       emit();
     })
     .catch(() => {});
-  const start = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
-  const fx = fetch(`https://api.frankfurter.app/${start}..?from=USD&to=INR`)
+  // Only /latest sends CORS headers. Its change is measured against the
+  // pipeline's own USD/INR close (see liveChange), so no history call is needed.
+  const fx = fetch('https://api.frankfurter.app/latest?from=USD&to=INR')
     .then((r) => (r.ok ? r.json() : null))
-    .then((j: { rates?: Record<string, { INR?: number }> } | null) => {
-      const days = Object.keys(j?.rates ?? {}).sort();
-      const last = days.at(-1);
-      const prev = days.at(-2);
-      const price = last ? j!.rates![last].INR : undefined;
-      const open = prev ? j!.rates![prev].INR : price;
-      if (!last || !price || !open) return;
+    .then((j: { date?: string; rates?: { INR?: number } } | null) => {
+      const price = j?.rates?.INR;
+      if (!price || !j?.date) return;
       ticks = {
         ...ticks,
         USDINR: {
           price,
-          open24h: open,
-          changePct24h: price / open - 1,
-          ts: Date.parse(`${last}T14:15:00Z`),
+          open24h: NaN,
+          changePct24h: NaN,
+          ts: Date.parse(`${j.date}T14:15:00Z`),
           window: '',
+          day: j.date,
         },
       };
       emit();

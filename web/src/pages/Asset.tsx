@@ -6,7 +6,7 @@ import type { AssetSnapshot } from '@frontier/contracts';
 import { calendarReturns, explain, lowerBound, sma, type Series } from '@frontier/quant';
 import { useHistories, useMarketData } from '@/lib/data';
 import { statsFromSeries } from '@/lib/funds';
-import { useLiveTicks } from '@/lib/live';
+import { liveChange, useLiveTicks } from '@/lib/live';
 import { usePortfolios } from '@/lib/store';
 import {
   CLASS_LABEL,
@@ -89,7 +89,7 @@ function AssetView({ a }: { a: AssetSnapshot }) {
   const held = p.holdings.some((h) => h.id === a.meta.id);
   const isLevel = a.meta.kind === 'rate' || a.meta.assetClass === 'volatility';
   const price = live?.price ?? a.quote.price;
-  const change = live ? live.changePct24h : a.quote.changePct;
+  const change = live ? liveChange(a.quote, live).changePct : a.quote.changePct;
 
   const view = useMemo(() => {
     if (!series) return null;
