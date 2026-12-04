@@ -32,7 +32,13 @@ function useLiveAsset(a: AssetSnapshot | undefined) {
   if (!t) return a;
   return {
     ...a,
-    quote: { ...a.quote, price: t.price, changePct: t.changePct24h, change: t.price - t.open24h },
+    quote: {
+      ...a.quote,
+      price: t.price,
+      changePct: t.changePct24h,
+      change: t.price - t.open24h,
+      window: t.window,
+    },
   };
 }
 
@@ -58,7 +64,7 @@ function TickerItem({ a }: { a: AssetSnapshot }) {
         )}
       >
         {fmtChange(live)}
-        {isLive ? ' 24h' : ''}
+        {isLive ? ((live.quote as { window?: string }).window ?? ' 24h') : ''}
       </span>
     </Link>
   );

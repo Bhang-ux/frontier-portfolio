@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { contentHash, decodeHistory, encodeHistory, roundSig } from '@frontier/contracts';
 import { fromEpochDay, toEpochDay } from '@frontier/quant';
-import { canAppend, parseAmfiDate, parseMfapi, parseNavAll } from '../src/sources/amfi';
+import { canAppend, parseAmfiDate, parseMfapi, parseNavAll, parseNavAllCatalog } from '../src/sources/amfi';
+import { buildFunds, fundPriority } from '../src/build/funds';
+import { encodeHistory as enc, fundShard } from '@frontier/contracts';
 import { parseKlines } from '../src/sources/binance';
 import { extendWith, fixUnitSplits, inrToUsd, removeSpikes, spliceBackfill } from '../src/sources/clean';
 import { parseFrankfurter } from '../src/sources/ecb';
@@ -72,6 +74,93 @@ describe('AMFI NAVs', () => {
     expect(canAppend(day('2026-10-30'), day('2026-11-02'))).toBe(true); // Fri → Mon
     expect(canAppend(day('2026-10-29'), day('2026-11-02'))).toBe(false); // Thu → Mon: Friday missing
     expect(canAppend(day('2026-11-04'), day('2026-11-04'))).toBe(false);
+  });
+});
+
+describe('fund catalogue', () => {
+  const navAll = [
+    'Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date',
+    '',
+    'Open Ended Schemes(Equity Scheme - Flexi Cap Fund)',
+    '',
+    'PPFAS Mutual Fund',
+    '',
+    '122639;INF879O01027;-;Parag Parikh Flexi Cap Fund;Direct Plan;Growth;90.1234;03-Dec-2026',
+    '122640;INF879O01019;-;Parag Parikh Flexi Cap Fund;Regular Plan;Growth;80.5;03-Dec-2026',
+    '122641;INF879O01035;-;Parag Parikh Flexi Cap Fund;Direct Plan;IDCW;30.1;03-Dec-2026',
+    'Open Ended Schemes(Other Scheme - Other  ETFs)',
+    'Nippon India Mutual Fund',
+    '140088;INF204KB17I5;-;Nippon India ETF Nifty 50 BeES;Direct Plan;Growth;290.1;03-Dec-2026',
+    'Close Ended Schemes(Debt Scheme - FMP)',
+    'SBI Mutual Fund',
+    '150000;INF200K01ABC;-;SBI FMP Series 99;Direct Plan;Growth;11.2;03-Dec-2026',
+  ].join('\r\n');
+  it('keeps open-ended Growth plans with category and fund house; drops IDCW, ETFs, closed-ended', () => {
+    const c = parseNavAllCatalog(navAll);
+    expect(c.map((e) => e.code)).toEqual([122639, 122640]);
+    expect(c[0]).toMatchObject({
+      plan: 'D',
+      category: 'Equity Scheme - Flexi Cap Fund',
+      house: 'PPFAS Mutual Fund',
+      nav: 90.1234,
+    });
+    expect(c[1].plan).toBe('R');
+    expect(fundPriority(c[0])).toBeLessThan(fundPriority(c[1]));
+  });
+  it('appends today’s NAV to published histories and fetches only what is missing, within budget', async () => {
+    const day = toEpochDay('2026-12-03');
+    const catalog = [
+      {
+        code: 1,
+        name: 'A',
+        plan: 'D' as const,
+        category: 'Equity Scheme - Large Cap Fund',
+        house: 'H',
+        nav: 11,
+        day,
+      },
+      {
+        code: 2,
+        name: 'B',
+        plan: 'D' as const,
+        category: 'Equity Scheme - Large Cap Fund',
+        house: 'H',
+        nav: 21,
+        day,
+      },
+      {
+        code: 3,
+        name: 'C',
+        plan: 'R' as const,
+        category: 'Debt Scheme - Gilt Fund',
+        house: 'H',
+        nav: 31,
+        day,
+      },
+    ];
+    const prev = { [String(1)]: enc('1', 'INR', [day - 2, day - 1], [10, 10.5]) };
+    const fetched: number[] = [];
+    const r = await buildFunds({
+      catalog,
+      previous: async (i) => (i === fundShard(1) ? prev : null),
+      fetchHistory: async (code) => {
+        fetched.push(code);
+        return { dates: [day - 400, day - 1], values: [code * 5, code * 10] };
+      },
+      budget: 1,
+      maxMs: 60_000,
+      start: day - 1000,
+      log: () => {},
+    });
+    expect(r.appended).toBe(1);
+    expect(fetched).toEqual([2]); // higher priority first, budget of one
+    expect(r.pending).toBe(1);
+    const a = decodeHistory(r.shards.get(fundShard(1))![String(1)]);
+    expect(a.values).toEqual([10, 10.5, 11]);
+    const b = decodeHistory(r.shards.get(fundShard(2))![String(2)]);
+    expect(b.values.at(-1)).toBe(21); // today's NAV appended after the download
+    expect(r.rows.find((x) => x[0] === 3)![9]).toBe(0);
+    expect(r.rows.find((x) => x[0] === 2)![8]).toBeCloseTo(21 / 10 - 1, 6);
   });
 });
 

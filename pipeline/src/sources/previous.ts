@@ -16,3 +16,14 @@ export async function fetchPreviousHistory(siteUrl: string, id: string): Promise
   }
   return decodeHistory(file);
 }
+
+/** Any JSON document from the currently deployed site, or null if absent. */
+export async function fetchPreviousJson<T>(siteUrl: string, file: string): Promise<T | null> {
+  const url = `${siteUrl.replace(/\/$/, '')}/data/${file}`;
+  try {
+    const res = await fetchWithRetry(url, { retries: 2, timeoutMs: 20_000 });
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}

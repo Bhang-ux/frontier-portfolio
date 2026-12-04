@@ -21,10 +21,17 @@ import {
   encodeHistory,
   type IntradayFile,
   type Manifest,
+  type FundCatalog,
+  type FundShard,
   type MarketSummary,
   type Snapshot,
 } from '@frontier/contracts';
+import { toEpochDay } from '@frontier/quant';
 import { acquire } from './acquire';
+import { fetchNavHistory, type CatalogEntry } from './sources/amfi';
+import { fetchPreviousJson } from './sources/previous';
+import { syntheticFunds } from './sources/synthetic';
+import { buildFunds } from './build/funds';
 import {
   analyzeAsset,
   buildSnapshotEntry,
@@ -262,6 +269,7 @@ export async function run(args: Args): Promise<number> {
     await writeFile(path.join(args.out, 'intraday.json'), text);
     intraday = { file: 'intraday.json', hash: contentHash(text) };
   }
+  const funds = await publishFunds(args, acq, now, log);
   const manifest: Manifest = {
     schemaVersion: SCHEMA_VERSION,
     generatedAt: now.toISOString(),
@@ -277,6 +285,7 @@ export async function run(args: Args): Promise<number> {
       commit: process.env.GITHUB_SHA?.slice(0, 7),
     },
     nextRefresh: process.env.NEXT_REFRESH,
+    ...(funds ? { funds } : {}),
   };
   await writeFile(path.join(args.out, 'manifest.json'), JSON.stringify(manifest, null, 1));
 
@@ -300,6 +309,70 @@ export async function run(args: Args): Promise<number> {
     );
   }
   return 0;
+}
+
+/**
+ * Searchable fund catalogue + sharded histories. Live: built from AMFI's
+ * NAVAll (falls back to republishing the previous deploy's catalogue if
+ * NAVAll is down). Synthetic: a small demo catalogue for offline tests.
+ */
+async function publishFunds(
+  args: Args,
+  acq: Awaited<ReturnType<typeof acquire>>,
+  now: Date,
+  log: (msg: string) => void,
+): Promise<Manifest['funds'] | undefined> {
+  let catalog: CatalogEntry[] | null = acq.navAll?.catalog ?? null;
+  let previous: (i: number) => Promise<FundShard | null> = async () => null;
+  let fetchHistory = (code: number) => fetchNavHistory(code).then((h) => h.series);
+  if (args.synthetic) {
+    const demo = syntheticFunds(acq.universe);
+    catalog = demo.catalog;
+    fetchHistory = async (code) => demo.histories.get(code)!;
+  } else {
+    if (args.siteUrl) previous = (i) => fetchPreviousJson<FundShard>(args.siteUrl!, `funds/s${i}.json`);
+    if (!catalog && args.siteUrl) {
+      const prev = await fetchPreviousJson<FundCatalog>(args.siteUrl, 'funds.json');
+      catalog =
+        prev?.funds.map((r) => ({
+          code: r[0],
+          name: r[1],
+          plan: r[2],
+          category: r[3],
+          house: r[4],
+          nav: r[5],
+          day: toEpochDay(r[7]),
+        })) ?? null;
+    }
+  }
+  if (!catalog?.length) {
+    log('  ⚠ fund catalogue unavailable this run');
+    return undefined;
+  }
+  const res = await buildFunds({
+    catalog,
+    previous,
+    fetchHistory,
+    budget: args.synthetic ? Infinity : Number(process.env.FUND_BUDGET ?? 300),
+    maxMs: 8 * 60_000,
+    start: toEpochDay('2015-01-01'),
+    log,
+  });
+  await mkdir(path.join(args.out, 'funds'), { recursive: true });
+  const shards: Record<string, string> = {};
+  for (const [i, shard] of res.shards) {
+    const text = JSON.stringify(shard);
+    shards[String(i)] = contentHash(text);
+    await writeFile(path.join(args.out, 'funds', `s${i}.json`), text);
+  }
+  const file: FundCatalog = { generatedAt: now.toISOString(), funds: res.rows };
+  const text = JSON.stringify(file);
+  await writeFile(path.join(args.out, 'funds.json'), text);
+  const withHistory = res.rows.filter((r) => r[9] === 1).length;
+  log(
+    `  funds: ${res.rows.length} in catalogue, ${withHistory} with history (${res.appended} appended, ${res.fetched} downloaded, ${res.pending} pending)`,
+  );
+  return { file: 'funds.json', hash: contentHash(text), count: res.rows.length, withHistory, shards };
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);

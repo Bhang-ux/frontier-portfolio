@@ -2,7 +2,9 @@
 #
 #   schedule ─► fetch live market data ─► analyse ─► validate ─► build ─► deploy to Pages ─► smoke-test live site
 #
-# Runs hourly on weekdays and every 4 hours on weekends (crypto trades 24/7).
+# Refreshes about every 30 minutes: each run ends by dispatching the next one
+# (GitHub drops many scheduled runs on quiet repos, so the cron entries below
+# are only a safety net that restarts the loop if it ever breaks).
 # Normal runs extend each fund's history from the previous deploy using AMFI's
 # one-file NAV list; a weekly run refetches every full history. If a source
 # fails, that instrument falls back to its previously deployed copy; if the
@@ -29,15 +31,14 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   build:
     name: Fetch data & build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: pages-build
+      cancel-in-progress: false
     outputs:
       generated_at: ${{ steps.data.outputs.generated_at }}
     steps:
@@ -60,7 +61,7 @@ jobs:
           SITE_URL: ${{ steps.site.outputs.url }}
           FULL_REFRESH: ${{ (github.event.schedule == '29 2 * * 0' || inputs.full_refresh) && '1' || '' }}
         run: |
-          export NEXT_REFRESH="$(date -u -d '+1 hour' +%Y-%m-%dT%H:17:00Z)"
+          export NEXT_REFRESH="$(date -u -d '+35 minutes' +%Y-%m-%dT%H:%M:00Z)"
           npm run data   # SITE_URL enables the previous-deploy fallback per instrument
           echo "generated_at=$(node -p "require('./web/public/data/manifest.json').generatedAt")" >> "$GITHUB_OUTPUT"
       - name: Build site
@@ -76,6 +77,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -111,3 +115,25 @@ jobs:
           done
           echo "### Live site" >> "$GITHUB_STEP_SUMMARY"
           echo "[$url]($url) — data generated $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+
+  # The refresh loop: wait, then start the next run. A newer run's waiter
+  # cancels an older one, so exactly one loop exists however runs are started.
+  next:
+    name: Schedule the next refresh
+    needs: [smoke]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: write
+    concurrency:
+      group: refresh-loop
+      cancel-in-progress: true
+    steps:
+      - name: Wait 25 minutes, then dispatch the next refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sleep 1500
+          gh workflow run deploy.yml --ref main

@@ -2,6 +2,7 @@ import { Command } from 'cmdk';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   BarChart3,
+  CalendarClock,
   Compass,
   FlaskConical,
   GraduationCap,
@@ -24,12 +25,14 @@ import { useManifest, useMarketData } from '@/lib/data';
 import { useSettings } from '@/lib/store';
 import { timeAgo } from '@/lib/format';
 import { cx, Kbd, Segmented } from '@/components/ui/primitives';
+import { FundResults } from '@/components/domain/common';
 import { Logo } from './Logo';
 
 export const NAV = [
   { to: '/', label: 'Today', icon: Home, end: true },
   { to: '/start', label: 'Get started', icon: Sparkles },
   { to: '/portfolio', label: 'My portfolio', icon: PieChart },
+  { to: '/sips', label: 'My SIPs', icon: CalendarClock },
   { to: '/optimize', label: 'Optimizer', icon: Target },
   { to: '/simulate', label: 'Future planner', icon: LineChart },
   { to: '/backtest', label: 'Strategy lab', icon: FlaskConical },
@@ -218,7 +221,7 @@ function Sidebar() {
 }
 
 function MobileNav() {
-  const items = [NAV[0], NAV[2], NAV[3], NAV[4], NAV[6]];
+  const items = [NAV[0], NAV[2], NAV[3], NAV[4], NAV[7]];
   return (
     <nav
       aria-label="Quick"
@@ -238,7 +241,9 @@ function MobileNav() {
             }
           >
             <Icon size={19} />
-            {label.split(' ')[0]}
+            {label.startsWith('My ')
+              ? label.slice(3).replace(/^./, (c) => c.toUpperCase())
+              : label.split(' ')[0]}
           </NavLink>
         ))}
       </div>
@@ -250,8 +255,10 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
   const nav = useNavigate();
   const { data } = useMarketData();
   const settings = useSettings();
+  const [query, setQuery] = useState('');
   const go = (to: string) => {
     onOpenChange(false);
+    setQuery('');
     nav(to);
   };
   const item =
@@ -269,6 +276,8 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
         <Search size={16} className="text-ink-3" />
         <Command.Input
           autoFocus
+          value={query}
+          onValueChange={setQuery}
           placeholder="Search funds, assets, pages and actions…"
           className="h-12 w-full bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-3"
         />
@@ -340,6 +349,13 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
             ))}
           </Command.Group>
         )}
+        <FundResults
+          query={query}
+          exclude={data?.snapshot.assets.map((a) => a.meta.id)}
+          onSelect={(id) => go(`/asset/${encodeURIComponent(id)}`)}
+          itemClassName={item}
+          headingClassName="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"
+        />
       </Command.List>
     </Command.Dialog>
   );

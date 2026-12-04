@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import type { AssetSnapshot } from '@frontier/contracts';
 import { calendarReturns, explain, lowerBound, sma, type Series } from '@frontier/quant';
 import { useHistories, useMarketData } from '@/lib/data';
+import { statsFromSeries } from '@/lib/funds';
 import { useLiveTicks } from '@/lib/live';
 import { usePortfolios } from '@/lib/store';
 import {
@@ -118,7 +119,14 @@ function AssetView({ a }: { a: AssetSnapshot }) {
     };
   }, [series, range]);
   const yearly = useMemo(() => (series ? calendarReturns(series as Series, 'Y').slice(-12) : []), [series]);
-  const st = a.stats;
+  const rfInr = useMarketData().data?.snapshot.riskFree.INR.rate ?? 0;
+  const st = useMemo(
+    () =>
+      a.meta.tags?.includes('catalogue') && series
+        ? statsFromSeries(series as Series, a.stats, rfInr)
+        : a.stats,
+    [a, series, rfInr],
+  );
   const r = st.returns;
   const add = () => {
     if (held) return nav('/portfolio');
@@ -158,7 +166,7 @@ function AssetView({ a }: { a: AssetSnapshot }) {
             {isLevel ? (
               <span className="num text-[15px] text-ink-2">{fmtChange(a)}</span>
             ) : (
-              <Delta value={change} className="text-[16px]" suffix={live ? ' 24h' : ''} />
+              <Delta value={change} className="text-[16px]" suffix={live ? (live.window ?? ' 24h') : ''} />
             )}
             <span className="text-xs text-ink-3">as of {fmtAsOf(live ? live.ts : a.quote.asOf)}</span>
           </div>

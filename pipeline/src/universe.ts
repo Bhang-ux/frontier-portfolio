@@ -784,8 +784,9 @@ const CASH_DEFS: Def[] = [
   },
 ];
 
-const toMeta = ({ src: _src, ...d }: Def): AssetMeta => ({
+const toMeta = ({ src, ...d }: Def): AssetMeta => ({
   ...d,
+  ...(src.type === 'amfi' ? { amfiCode: src.code } : {}),
   symbol: d.symbol ?? d.id,
   short: d.short ?? d.name,
   investable: d.investable ?? true,

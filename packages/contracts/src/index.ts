@@ -42,6 +42,8 @@ export interface AssetMeta {
   /** Benchmark id for beta/relative stats. */
   benchmark?: string;
   tags?: string[];
+  /** AMFI scheme code, for funds. */
+  amfiCode?: number;
   /** Where the numbers come from, in plain words (shown on the asset page). */
   provenance?: { provider: string; detail: string; url?: string };
 }
@@ -251,6 +253,36 @@ export interface Manifest {
   };
   /** Next scheduled refresh (approximate; GitHub cron can be delayed). */
   nextRefresh?: string;
+  /** Searchable catalogue of every open-ended Indian mutual fund (Growth option). */
+  funds?: {
+    file: string;
+    hash: string;
+    count: number;
+    withHistory: number;
+    /** shard index → content hash of `funds/s<index>.json`. */
+    shards: Record<string, string>;
+  };
 }
+
+/** Histories of catalogue funds are split into this many files by scheme code. */
+export const FUND_SHARDS = 128;
+export const fundShard = (code: number) => code % FUND_SHARDS;
+/** Asset id used in the app for a catalogue fund (core funds keep their own ids). */
+export const fundId = (code: number) => `MF${code}`;
+
+/**
+ * One catalogue row: [code, scheme name, plan (D = Direct, R = Regular),
+ * AMFI category, fund house, latest NAV, previous NAV, NAV date (YYYY-MM-DD),
+ * 1-year return, 1 if a daily history is published].
+ */
+export type FundRow = [number, string, 'D' | 'R', string, string, number, number | null, string, number | null, 0 | 1];
+
+export interface FundCatalog {
+  generatedAt: string;
+  funds: FundRow[];
+}
+
+/** `funds/s<index>.json`: scheme code → history. */
+export type FundShard = Record<string, HistoryFile>;
 
 export * from './codec';

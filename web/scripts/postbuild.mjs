@@ -8,7 +8,7 @@ import { copyFile, mkdir, readFile, writeFile, access } from 'node:fs/promises';
 
 const dist = new URL('../dist/', import.meta.url);
 const index = new URL('index.html', dist);
-const routes = ['start', 'portfolio', 'optimize', 'simulate', 'backtest', 'markets', 'learn'];
+const routes = ['start', 'portfolio', 'sips', 'optimize', 'simulate', 'backtest', 'markets', 'learn'];
 
 async function exists(u) {
   try {

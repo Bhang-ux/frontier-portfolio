@@ -122,7 +122,61 @@ export function parseNavAll(text: string): Map<number, LatestNav> {
   return out;
 }
 
-export async function fetchNavAll(): Promise<Map<number, LatestNav>> {
+export interface CatalogEntry {
+  code: number;
+  name: string;
+  /** 'D' = Direct plan, 'R' = Regular plan. */
+  plan: 'D' | 'R';
+  /** AMFI category, e.g. "Equity Scheme - Flexi Cap Fund". */
+  category: string;
+  house: string;
+  nav: number;
+  day: number;
+}
+
+/**
+ * Every open-ended Growth-option scheme in NAVAll, with its AMFI category and
+ * fund house (both come from the heading lines between data rows). ETFs are
+ * left out: they trade on an exchange, so their NAV is not what you pay.
+ */
+export function parseNavAllCatalog(text: string): CatalogEntry[] {
+  const out: CatalogEntry[] = [];
+  let category = '';
+  let open = false;
+  let house = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('Scheme Code')) continue;
+    const f = line.split(';').map((x) => x.trim());
+    if (f.length < 6 || !/^\d+$/.test(f[0])) {
+      const m = /^(Open Ended|Close Ended|Interval Fund) Schemes\s*\((.*)\)$/i.exec(line);
+      if (m) {
+        open = /^open/i.test(m[1]);
+        category = m[2].trim();
+      } else if (!line.includes(';')) house = line;
+      continue;
+    }
+    if (!open) continue;
+    const wide = f.length >= 8;
+    const name = f[3];
+    const option = wide ? f[5] : name;
+    const plan = wide ? f[4] : name;
+    if (!/growth|cumulative/i.test(option) || /idcw|dividend|bonus|payout|reinvest/i.test(option)) continue;
+    if (/\betf\b/i.test(category) || (/\betf\b/i.test(name) && !/fund of fund|fof/i.test(name))) continue;
+    const nav = Number(f[f.length - 2]);
+    const day = parseAmfiDate(f[f.length - 1]);
+    if (!Number.isFinite(nav) || nav <= 0 || !Number.isFinite(day)) continue;
+    out.push({ code: Number(f[0]), name, plan: /direct/i.test(plan) ? 'D' : 'R', category, house, nav, day });
+  }
+  return out;
+}
+
+export interface NavAll {
+  latest: Map<number, LatestNav>;
+  catalog: CatalogEntry[];
+}
+
+export async function fetchNavAll(): Promise<NavAll> {
   const urls = [
     'https://www.amfiindia.com/spages/NAVAll.txt',
     'https://portal.amfiindia.com/spages/NAVAll.txt',
@@ -131,9 +185,10 @@ export async function fetchNavAll(): Promise<Map<number, LatestNav>> {
   for (const url of urls) {
     try {
       const res = await fetchWithRetry(url, { retries: 2, timeoutMs: 45_000 });
-      const map = parseNavAll(await res.text());
-      if (map.size < 1000) throw new Error(`NAVAll: only ${map.size} schemes parsed`);
-      return map;
+      const text = await res.text();
+      const latest = parseNavAll(text);
+      if (latest.size < 1000) throw new Error(`NAVAll: only ${latest.size} schemes parsed`);
+      return { latest, catalog: parseNavAllCatalog(text) };
     } catch (e) {
       last = e;
     }

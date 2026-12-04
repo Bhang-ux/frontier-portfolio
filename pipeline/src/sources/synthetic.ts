@@ -157,3 +157,58 @@ export function syntheticUniverse(
   }
   return out;
 }
+
+/**
+ * Demo fund catalogue for offline builds: the core AMFI funds plus a few
+ * fictional schemes (clearly named "Demo …") whose histories are scaled
+ * copies of synthetic index series.
+ */
+export function syntheticFunds(universe: Map<string, { meta: AssetMeta; series: Series }>): {
+  catalog: {
+    code: number;
+    name: string;
+    plan: 'D' | 'R';
+    category: string;
+    house: string;
+    nav: number;
+    day: number;
+  }[];
+  histories: Map<number, Series>;
+} {
+  const catalog: ReturnType<typeof syntheticFunds>['catalog'] = [];
+  const histories = new Map<number, Series>();
+  const add = (code: number, name: string, category: string, s: Series, scale = 1, plan: 'D' | 'R' = 'D') => {
+    const series = { dates: s.dates, values: s.values.map((v) => v * scale) };
+    histories.set(code, series);
+    const n = series.dates.length;
+    catalog.push({
+      code,
+      name,
+      plan,
+      category,
+      house: name.split(' ')[0] + ' Mutual Fund',
+      nav: series.values[n - 1],
+      day: series.dates[n - 1],
+    });
+  };
+  for (const a of universe.values()) {
+    if (a.meta.amfiCode && a.series.dates.length)
+      add(a.meta.amfiCode, `${a.meta.name} - Direct Plan - Growth`, 'Other Scheme - Index Funds', a.series);
+  }
+  const base = universe.get('NIFTY500')?.series ?? universe.get('NIFTY50')?.series;
+  const mid = universe.get('MIDCAP150')?.series ?? base;
+  if (base) {
+    add(990001, 'Demo Flexi Cap Fund - Direct Plan - Growth', 'Equity Scheme - Flexi Cap Fund', base, 2.1);
+    add(
+      990002,
+      'Demo Flexi Cap Fund - Regular Plan - Growth',
+      'Equity Scheme - Flexi Cap Fund',
+      base,
+      1.9,
+      'R',
+    );
+    add(990003, 'Demo ELSS Tax Saver Fund - Direct Plan - Growth', 'Equity Scheme - ELSS', base, 3.3);
+  }
+  if (mid) add(990004, 'Demo Mid Cap Fund - Direct Plan - Growth', 'Equity Scheme - Mid Cap Fund', mid, 4.2);
+  return { catalog, histories };
+}

@@ -12,7 +12,7 @@
 import type { Currency, IntradayFile, Quote } from '@frontier/contracts';
 import { fromEpochDay, isWeekday, lowerBound, toEpochDay, type Series } from '@frontier/quant';
 import { createLimiter } from './sources/http';
-import { canAppend, fetchNavAll, fetchNavHistory, type LatestNav } from './sources/amfi';
+import { canAppend, fetchNavAll, fetchNavHistory, type NavAll } from './sources/amfi';
 import { fetchCryptoDaily, fetchCryptoIntraday } from './sources/binance';
 import { fetchEcbFx } from './sources/ecb';
 import { fetchFredSeries } from './sources/fred';
@@ -41,6 +41,8 @@ export interface Acquired {
   intraday: IntradayFile['series'];
   riskFree: Record<Currency, { rate: number; source: string; asOf: string }>;
   warnings: string[];
+  /** AMFI's full scheme list (live runs only), for the searchable fund catalogue. */
+  navAll: NavAll | null;
 }
 
 const quoteFromSeries = (dates: number[], close: number[], liveTime?: number): Quote => {
@@ -138,7 +140,7 @@ export async function acquire(o: AcquireOptions): Promise<Acquired> {
     });
     riskFree.USD = { rate: 0.04, source: 'synthetic', asOf: o.now.toISOString() };
     riskFree.INR = { rate: 0.065, source: 'synthetic', asOf: o.now.toISOString() };
-    return { universe, failures, sources, intraday: {}, riskFree, warnings };
+    return { universe, failures, sources, intraday: {}, riskFree, warnings, navAll: null };
   }
 
   // ── shared, memoised inputs ────────────────────────────────────────────────
@@ -156,7 +158,7 @@ export async function acquire(o: AcquireOptions): Promise<Acquired> {
   const binanceLimit = createLimiter(2);
   const fred = (series: string) => fredLimit(() => fetchFredSeries(series, o.start));
 
-  const navAllP: Promise<Map<number, LatestNav> | null> = fetchNavAll().catch((e) => {
+  const navAllP: Promise<NavAll | null> = fetchNavAll().catch((e) => {
     o.log(`  ✗ AMFI NAVAll: ${(e as Error).message} — will fetch histories from mfapi`);
     return null;
   });
@@ -174,7 +176,7 @@ export async function acquire(o: AcquireOptions): Promise<Acquired> {
   // ── per-source fetchers ────────────────────────────────────────────────────
   async function amfi(id: string, spec: Extract<SourceSpec, { type: 'amfi' }>): Promise<Fetched> {
     const [navAll, prev] = await Promise.all([navAllP, previous(id)]);
-    const latest = navAll?.get(spec.code);
+    const latest = navAll?.latest.get(spec.code);
     if (latest && latest.plan && !/direct/i.test(latest.plan))
       warnings.push(`${id}: AMFI ${spec.code} is "${latest.plan}", expected a Direct plan`);
     if (!o.fullRefresh && prev && latest && prev.dates.length > 30) {
@@ -361,5 +363,5 @@ export async function acquire(o: AcquireOptions): Promise<Acquired> {
       });
     }),
   );
-  return { universe, failures, sources, intraday, riskFree, warnings };
+  return { universe, failures, sources, intraday, riskFree, warnings, navAll: await navAllP };
 }

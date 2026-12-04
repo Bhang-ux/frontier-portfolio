@@ -13,6 +13,7 @@ const Backtest = lazy(() => import('./pages/Backtest'));
 const Markets = lazy(() => import('./pages/Markets'));
 const Asset = lazy(() => import('./pages/Asset'));
 const Learn = lazy(() => import('./pages/Learn'));
+const Sips = lazy(() => import('./pages/Sips'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 const page = (el: ReactNode) => (
@@ -29,6 +30,7 @@ export function App() {
           <Route index element={page(<Today />)} />
           <Route path="start" element={page(<Advisor />)} />
           <Route path="portfolio" element={page(<PortfolioPage />)} />
+          <Route path="sips" element={page(<Sips />)} />
           <Route path="optimize" element={page(<Optimize />)} />
           <Route path="simulate" element={page(<Simulate />)} />
           <Route path="backtest" element={page(<Backtest />)} />

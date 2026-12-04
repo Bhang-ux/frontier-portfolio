@@ -1,10 +1,11 @@
 import { Command } from 'cmdk';
 import * as Popover from '@radix-ui/react-popover';
 import { Activity, Plus, Search, ShieldAlert, Star, TrendingDown, TrendingUp } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { AssetSnapshot, RegimeInfo, Signals } from '@frontier/contracts';
 import { useMarketData } from '@/lib/data';
+import { searchFunds, shortFundName } from '@/lib/funds';
 import { CLASS_LABEL, SIGNAL_LABEL, classColor, pct } from '@/lib/format';
 import { useSettings } from '@/lib/store';
 import { cx, Skeleton } from '@/components/ui/primitives';
@@ -165,6 +166,7 @@ export function AssetPicker({
 }) {
   const { data } = useMarketData();
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const list = (data?.investable ?? []).filter((a) => !exclude.includes(a.meta.id) && (!filter || filter(a)));
   const groups = new Map<string, AssetSnapshot[]>();
   for (const a of list) {
@@ -203,7 +205,9 @@ export function AssetPicker({
               <Search size={15} className="text-ink-3" />
               <Command.Input
                 autoFocus
-                placeholder="Type a name or ticker…"
+                value={query}
+                onValueChange={setQuery}
+                placeholder="Type a name or ticker — or any mutual fund…"
                 className="h-11 w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-3"
               />
             </div>
@@ -232,11 +236,82 @@ export function AssetPicker({
                   ))}
                 </Command.Group>
               ))}
+              <FundResults
+                query={query}
+                exclude={[...exclude, ...list.map((a) => a.meta.id)]}
+                filter={filter}
+                onSelect={(id) => {
+                  onPick(id);
+                  setOpen(false);
+                  setQuery('');
+                }}
+                itemClassName="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] aria-selected:bg-surface-2"
+                headingClassName="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5"
+              />
             </Command.List>
           </Command>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/**
+ * cmdk group listing catalogue mutual funds that match `query` (2+ chars).
+ * Items are force-mounted: the ranking comes from searchFunds, not cmdk.
+ */
+export function FundResults({
+  query,
+  onSelect,
+  exclude = [],
+  filter,
+  itemClassName,
+  headingClassName,
+}: {
+  query: string;
+  onSelect: (id: string) => void;
+  exclude?: string[];
+  filter?: (a: AssetSnapshot) => boolean;
+  itemClassName: string;
+  headingClassName: string;
+}) {
+  const { data } = useMarketData();
+  const hits = useMemo(() => {
+    const funds = data?.funds;
+    if (!funds) return [];
+    const skip = new Set(exclude);
+    return searchFunds(funds.rows, query, 30)
+      .map((row) => ({ row, id: funds.idByCode.get(row[0])! }))
+      .filter(({ id }) => {
+        const a = data!.assets.get(id);
+        return !!a && !skip.has(id) && (!filter || filter(a));
+      })
+      .slice(0, 15);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, query, exclude.join('|'), filter]);
+  if (!hits.length) return null;
+  return (
+    <Command.Group
+      heading={`Mutual funds · ${data!.funds!.rows.length.toLocaleString()} searchable`}
+      className={headingClassName}
+    >
+      {hits.map(({ row, id }) => (
+        <Command.Item
+          key={id}
+          forceMount
+          value={`fund ${row[0]} ${row[1]}`}
+          onSelect={() => onSelect(id)}
+          className={itemClassName}
+        >
+          <ClassDot cls={data!.assets.get(id)!.meta.assetClass} />
+          <span className="min-w-0 flex-1 truncate text-ink">
+            {shortFundName(row[1])}
+            <span className="text-ink-3"> · {row[2] === 'D' ? 'Direct' : 'Regular'}</span>
+          </span>
+          <span className="shrink-0 text-[11px] text-ink-3">{row[3].replace(/^.*?-\s*/, '')}</span>
+        </Command.Item>
+      ))}
+    </Command.Group>
   );
 }
 

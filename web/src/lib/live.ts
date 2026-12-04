@@ -14,6 +14,8 @@ export interface LiveTick {
   open24h: number;
   changePct24h: number;
   ts: number;
+  /** Suffix for the change: ' 24h' for crypto, '' for FX (vs previous fixing). */
+  window?: string;
 }
 
 const STREAMS: Record<string, string> = {
@@ -70,6 +72,7 @@ function connect() {
           open24h: open,
           changePct24h: open > 0 ? price / open - 1 : 0,
           ts: Number(d.E) || Date.now(),
+          window: ' 24h',
         },
       };
       emit();
@@ -107,13 +110,76 @@ function disconnect() {
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) disconnect();
-    else if (listeners.size) connect();
+    else if (listeners.size) {
+      void fetchSnapshotPrices();
+      connect();
+    }
   });
+}
+
+/**
+ * Instant prices on page load, before the stream connects or the next
+ * pipeline run: Binance's REST ticker (crypto, PAX Gold) and the ECB's latest
+ * USD/INR fixing via Frankfurter. Both allow browser requests (CORS).
+ */
+let snapshotFetchedAt = 0;
+async function fetchSnapshotPrices() {
+  if (Date.now() - snapshotFetchedAt < 60_000) return;
+  snapshotFetchedAt = Date.now();
+  const symbols = encodeURIComponent(JSON.stringify(Object.values(STREAMS).map((s) => s.toUpperCase())));
+  const crypto = fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${symbols}`)
+    .then((r) => (r.ok ? r.json() : []))
+    .then((rows: { symbol: string; lastPrice: string; openPrice: string; closeTime: number }[]) => {
+      const next = { ...ticks };
+      for (const row of rows) {
+        const id = bySymbol[row.symbol];
+        const price = Number(row.lastPrice);
+        const open = Number(row.openPrice);
+        if (!id || !(price > 0) || next[id]?.ts > row.closeTime) continue;
+        next[id] = {
+          price,
+          open24h: open,
+          changePct24h: open > 0 ? price / open - 1 : 0,
+          ts: row.closeTime,
+          window: ' 24h',
+        };
+      }
+      ticks = next;
+      emit();
+    })
+    .catch(() => {});
+  const start = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+  const fx = fetch(`https://api.frankfurter.app/${start}..?from=USD&to=INR`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { rates?: Record<string, { INR?: number }> } | null) => {
+      const days = Object.keys(j?.rates ?? {}).sort();
+      const last = days.at(-1);
+      const prev = days.at(-2);
+      const price = last ? j!.rates![last].INR : undefined;
+      const open = prev ? j!.rates![prev].INR : price;
+      if (!last || !price || !open) return;
+      ticks = {
+        ...ticks,
+        USDINR: {
+          price,
+          open24h: open,
+          changePct24h: price / open - 1,
+          ts: Date.parse(`${last}T14:15:00Z`),
+          window: '',
+        },
+      };
+      emit();
+    })
+    .catch(() => {});
+  await Promise.all([crypto, fx]);
 }
 
 function subscribe(cb: () => void) {
   listeners.add(cb);
-  if (listeners.size === 1) connect();
+  if (listeners.size === 1) {
+    void fetchSnapshotPrices();
+    connect();
+  }
   return () => {
     listeners.delete(cb);
     if (listeners.size === 0) disconnect();

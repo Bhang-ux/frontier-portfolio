@@ -8,13 +8,17 @@ import { useMemo } from 'react';
 import {
   SCHEMA_VERSION,
   decodeHistory,
+  fundShard,
   type AssetSnapshot,
+  type FundCatalog,
+  type FundShard,
   type HistoryFile,
   type IntradayFile,
   type Manifest,
   type Snapshot,
 } from '@frontier/contracts';
 import type { Series } from '@frontier/quant';
+import { indexCatalog, parseFundId, type FundIndex } from './funds';
 
 const BASE = import.meta.env.BASE_URL;
 export const dataUrl = (path: string) => `${BASE}data/${path}`;
@@ -62,8 +66,26 @@ export function useSnapshot() {
 export interface MarketData {
   snapshot: Snapshot;
   manifest: Manifest;
+  /** Every instrument, including catalogue mutual funds (MF<code>). */
   assets: Map<string, AssetSnapshot>;
+  /** Curated instruments with statistics (the screener universe). */
   investable: AssetSnapshot[];
+  /** The full mutual-fund catalogue, once loaded. */
+  funds?: FundIndex;
+}
+
+/** The searchable catalogue of every Indian mutual fund (~100 KB gzip). */
+export function useFundCatalog() {
+  const manifest = useManifest();
+  const meta = manifest.data?.funds;
+  return useQuery({
+    queryKey: ['funds', meta?.hash],
+    queryFn: () => fetchJson<FundCatalog>(dataUrl(`${meta!.file}?v=${meta!.hash}`)),
+    enabled: !!meta,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    placeholderData: keepPreviousData,
+  });
 }
 
 /** Snapshot plus convenient lookups; `data` is undefined while loading. */
@@ -74,16 +96,20 @@ export function useMarketData(): {
   isFetching: boolean;
 } {
   const { manifest, snapshot } = useSnapshot();
+  const catalog = useFundCatalog();
   const data = useMemo<MarketData | undefined>(() => {
     if (!snapshot.data || !manifest.data) return undefined;
     const assets = new Map(snapshot.data.assets.map((a) => [a.meta.id, a]));
+    const funds = catalog.data ? indexCatalog(catalog.data, snapshot.data.assets) : undefined;
+    funds?.assets.forEach((a, id) => assets.set(id, a));
     return {
       snapshot: snapshot.data,
       manifest: manifest.data,
       assets,
       investable: snapshot.data.assets.filter((a) => a.meta.investable),
+      funds,
     };
-  }, [snapshot.data, manifest.data]);
+  }, [snapshot.data, manifest.data, catalog.data]);
   return {
     data,
     isLoading: manifest.isLoading || snapshot.isLoading,
@@ -92,7 +118,10 @@ export function useMarketData(): {
   };
 }
 
-/** Lazily load full daily histories for a set of instruments. */
+/**
+ * Lazily load full daily histories for a set of instruments. Core instruments
+ * have one file each; catalogue funds (MF<code>) live in shared shards.
+ */
 export function useHistories(ids: string[]): {
   data: Record<string, Series>;
   isLoading: boolean;
@@ -100,8 +129,21 @@ export function useHistories(ids: string[]): {
 } {
   const manifest = useManifest();
   const uniq = useMemo(() => [...new Set(ids)].sort(), [ids]);
-  return useQueries({
-    queries: uniq.map((id) => {
+  const core = useMemo(() => uniq.filter((id) => parseFundId(id) === null), [uniq]);
+  const shardIds = useMemo(
+    () =>
+      [
+        ...new Set(
+          uniq
+            .map(parseFundId)
+            .filter((c): c is number => c !== null)
+            .map(fundShard),
+        ),
+      ].sort((a, b) => a - b),
+    [uniq],
+  );
+  const coreState = useQueries({
+    queries: core.map((id) => {
       const hash = manifest.data?.histories[id]?.hash;
       return {
         queryKey: ['history', id, hash],
@@ -114,21 +156,57 @@ export function useHistories(ids: string[]): {
         gcTime: 30 * 60_000,
       };
     }),
-    combine: (results) => {
-      const data: Record<string, Series> = {};
-      results.forEach((r, i) => {
-        if (r.data) data[uniq[i]] = r.data;
-      });
-      const missing = uniq.filter((id) => manifest.data && !manifest.data.histories[id]);
-      return {
-        data,
-        isLoading: !manifest.data || results.some((r) => r.isLoading),
-        error:
-          (results.find((r) => r.error)?.error as Error | undefined) ??
-          (missing.length ? new DataError(`No data for ${missing.join(', ')}`) : null),
-      };
-    },
+    combine: (results) => ({
+      data: results.map((r) => r.data),
+      isLoading: results.some((r) => r.isLoading),
+      error: (results.find((r) => r.error)?.error as Error | undefined) ?? null,
+    }),
   });
+  const shardState = useQueries({
+    queries: shardIds.map((i) => {
+      const hash = manifest.data?.funds?.shards[String(i)];
+      return {
+        queryKey: ['fund-shard', i, hash],
+        queryFn: () => fetchJson<FundShard>(dataUrl(`funds/s${i}.json?v=${hash}`)),
+        enabled: !!hash,
+        staleTime: Infinity,
+        gcTime: 30 * 60_000,
+      };
+    }),
+    combine: (results) => ({
+      data: results.map((r) => r.data),
+      isLoading: results.some((r) => r.isLoading),
+      error: (results.find((r) => r.error)?.error as Error | undefined) ?? null,
+    }),
+  });
+  return useMemo(() => {
+    const data: Record<string, Series> = {};
+    coreState.data.forEach((d, i) => {
+      if (d) data[core[i]] = d;
+    });
+    const shards = new Map(shardIds.map((s, i) => [s, shardState.data[i]]));
+    const missing: string[] = [];
+    for (const id of uniq) {
+      const code = parseFundId(id);
+      if (code === null) {
+        if (manifest.data && !manifest.data.histories[id]) missing.push(id);
+        continue;
+      }
+      const shard = shards.get(fundShard(code));
+      const file = shard?.[String(code)];
+      if (file) data[id] = decodeHistory(file);
+      else if (manifest.data && (shard || !manifest.data.funds?.shards[String(fundShard(code))]))
+        missing.push(id);
+    }
+    return {
+      data,
+      isLoading: !manifest.data || coreState.isLoading || shardState.isLoading,
+      error:
+        coreState.error ??
+        shardState.error ??
+        (missing.length ? new DataError(`No history yet for ${missing.join(', ')}`) : null),
+    };
+  }, [manifest.data, uniq, core, shardIds, coreState, shardState]);
 }
 
 export function useIntraday() {
