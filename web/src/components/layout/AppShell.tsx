@@ -25,7 +25,8 @@ import { useManifest, useMarketData } from '@/lib/data';
 import { useSettings } from '@/lib/store';
 import { timeAgo } from '@/lib/format';
 import { cx, Kbd, Segmented } from '@/components/ui/primitives';
-import { FundResults } from '@/components/domain/common';
+import { FundResults, useFundHits } from '@/components/domain/common';
+import { matchesQuery } from '@/lib/funds';
 import { Logo } from './Logo';
 
 export const NAV = [
@@ -251,11 +252,25 @@ function MobileNav() {
   );
 }
 
+const ACTIONS = [
+  'action toggle theme dark light switch',
+  'action currency rupee dollar inr usd switch',
+  'action mode beginner pro switch',
+];
+const coreIds = (data: ReturnType<typeof useMarketData>['data']) =>
+  data ? data.snapshot.assets.map((a) => a.meta.id) : [];
+
 function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const nav = useNavigate();
   const { data } = useMarketData();
   const settings = useSettings();
   const [query, setQuery] = useState('');
+  const fundHits = useFundHits(query, coreIds(data));
+  const pages = NAV.filter((n) => matchesQuery(`page ${n.label}`, query));
+  const actions = ACTIONS.filter((x) => matchesQuery(x, query));
+  const assets = (data?.snapshot.assets ?? [])
+    .filter((a) => matchesQuery(`${a.meta.symbol} ${a.meta.name} ${a.meta.short}`, query))
+    .slice(0, query ? 12 : undefined);
   const go = (to: string) => {
     onOpenChange(false);
     setQuery('');
@@ -268,6 +283,7 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
       open={open}
       onOpenChange={onOpenChange}
       label="Search Frontier"
+      shouldFilter={false}
       className="fixed left-1/2 top-[12vh] z-50 w-[min(640px,calc(100vw-24px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-2xl"
       overlayClassName="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
     >
@@ -283,58 +299,70 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
         />
       </div>
       <Command.List className="max-h-[60vh] overflow-y-auto p-2">
-        <Command.Empty className="px-3 py-6 text-center text-sm text-ink-3">Nothing found.</Command.Empty>
-        <Command.Group
-          heading="Pages"
-          className="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"
-        >
-          {NAV.map((n) => (
-            <Command.Item key={n.to} value={`page ${n.label}`} onSelect={() => go(n.to)} className={item}>
-              <n.icon size={16} /> {n.label}
-            </Command.Item>
-          ))}
-        </Command.Group>
-        <Command.Group
-          heading="Actions"
-          className="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"
-        >
-          <Command.Item
-            value="action toggle theme dark light"
-            onSelect={() => {
-              settings.set({ theme: settings.theme === 'light' ? 'dark' : 'light' });
-              onOpenChange(false);
-            }}
-            className={item}
+        {!pages.length && !actions.length && !assets.length && !fundHits.length && (
+          <div className="px-3 py-6 text-center text-sm text-ink-3">Nothing found.</div>
+        )}
+        {pages.length > 0 && (
+          <Command.Group
+            heading="Pages"
+            className="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"
           >
-            <Moon size={16} /> Toggle dark / light theme
-          </Command.Item>
-          <Command.Item
-            value="action currency rupee dollar inr usd"
-            onSelect={() => {
-              settings.set({ currency: settings.currency === 'INR' ? 'USD' : 'INR' });
-              onOpenChange(false);
-            }}
-            className={item}
+            {pages.map((n) => (
+              <Command.Item key={n.to} value={`page ${n.label}`} onSelect={() => go(n.to)} className={item}>
+                <n.icon size={16} /> {n.label}
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
+        {actions.length > 0 && (
+          <Command.Group
+            heading="Actions"
+            className="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"
           >
-            <History size={16} /> Switch default currency to {settings.currency === 'INR' ? 'USD' : 'INR'}
-          </Command.Item>
-          <Command.Item
-            value="action mode beginner pro"
-            onSelect={() => {
-              settings.set({ mode: settings.mode === 'pro' ? 'beginner' : 'pro' });
-              onOpenChange(false);
-            }}
-            className={item}
-          >
-            <GraduationCap size={16} /> Switch to {settings.mode === 'pro' ? 'Beginner' : 'Pro'} mode
-          </Command.Item>
-        </Command.Group>
-        {data && (
+            {actions.includes(ACTIONS[0]) && (
+              <Command.Item
+                value={ACTIONS[0]}
+                onSelect={() => {
+                  settings.set({ theme: settings.theme === 'light' ? 'dark' : 'light' });
+                  onOpenChange(false);
+                }}
+                className={item}
+              >
+                <Moon size={16} /> Toggle dark / light theme
+              </Command.Item>
+            )}
+            {actions.includes(ACTIONS[1]) && (
+              <Command.Item
+                value={ACTIONS[1]}
+                onSelect={() => {
+                  settings.set({ currency: settings.currency === 'INR' ? 'USD' : 'INR' });
+                  onOpenChange(false);
+                }}
+                className={item}
+              >
+                <History size={16} /> Switch default currency to {settings.currency === 'INR' ? 'USD' : 'INR'}
+              </Command.Item>
+            )}
+            {actions.includes(ACTIONS[2]) && (
+              <Command.Item
+                value={ACTIONS[2]}
+                onSelect={() => {
+                  settings.set({ mode: settings.mode === 'pro' ? 'beginner' : 'pro' });
+                  onOpenChange(false);
+                }}
+                className={item}
+              >
+                <GraduationCap size={16} /> Switch to {settings.mode === 'pro' ? 'Beginner' : 'Pro'} mode
+              </Command.Item>
+            )}
+          </Command.Group>
+        )}
+        {assets.length > 0 && (
           <Command.Group
             heading="Assets"
             className="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"
           >
-            {data.snapshot.assets.map((a) => (
+            {assets.map((a) => (
               <Command.Item
                 key={a.meta.id}
                 value={`${a.meta.symbol} ${a.meta.name} ${a.meta.short}`}
@@ -350,8 +378,7 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
           </Command.Group>
         )}
         <FundResults
-          query={query}
-          exclude={data?.snapshot.assets.map((a) => a.meta.id)}
+          hits={fundHits}
           onSelect={(id) => go(`/asset/${encodeURIComponent(id)}`)}
           itemClassName={item}
           headingClassName="[&_[cmdk-group-heading]]:label [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2"

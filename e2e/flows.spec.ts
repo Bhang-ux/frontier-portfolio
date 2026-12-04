@@ -18,7 +18,7 @@ test.describe('core user journeys', () => {
   test('adds an asset to the portfolio with the picker', async ({ page }) => {
     await page.goto('portfolio');
     await page.getByRole('button', { name: /Add asset/ }).click();
-    await page.getByPlaceholder('Type a name or ticker…').fill('Solana');
+    await page.getByPlaceholder(/Type a name or ticker/).fill('Solana');
     await page.getByRole('option', { name: /Solana/ }).click();
     await expect(page.getByLabel('Weight of Solana in percent')).toHaveValue('5');
   });
@@ -40,6 +40,36 @@ test.describe('core user journeys', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(
       'Motilal Oswal Nifty India Defence Index Fund',
     );
+  });
+
+  test('command palette finds any mutual fund in the AMFI catalogue', async ({ page }) => {
+    await page.goto('./');
+    await page.keyboard.press('Control+K');
+    await page.getByPlaceholder(/Search funds/).fill('demo elss');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/asset\/MF990003/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      'Demo ELSS Tax Saver Fund - Direct Plan - Growth',
+    );
+    await expect(page.getByText('1-year return')).toBeVisible();
+  });
+
+  test('adds a weekly SIP and shows what it is worth', async ({ page }) => {
+    await page.goto('sips');
+    await page.getByRole('button', { name: /Choose fund/ }).click();
+    await page.getByPlaceholder(/any mutual fund/).fill('demo flexi');
+    await page.getByRole('option', { name: /Demo Flexi Cap Fund · Direct/ }).click();
+    await page.getByLabel('SIP amount in rupees').fill('2000');
+    await page.getByRole('radio', { name: 'Weekly' }).click();
+    await page.getByLabel('First installment date').fill('2024-01-01');
+    await page.getByRole('button', { name: /Add SIP/ }).click();
+    await expect(page.getByRole('link', { name: 'Demo Flexi Cap Fund' })).toBeVisible();
+    await expect(page.getByText('₹2,000 weekly', { exact: true })).toBeVisible();
+    await expect(page.getByText('Worth today', { exact: true })).toBeVisible();
+    await expect(page.getByText(/units · NAV/)).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: /Analyse as a portfolio/ }).click();
+    await expect(page).toHaveURL(/\/portfolio$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('My SIPs');
   });
 
   test('theme toggle switches between dark and light', async ({ page }) => {

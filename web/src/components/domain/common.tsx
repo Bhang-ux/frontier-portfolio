@@ -3,9 +3,9 @@ import * as Popover from '@radix-ui/react-popover';
 import { Activity, Plus, Search, ShieldAlert, Star, TrendingDown, TrendingUp } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { AssetSnapshot, RegimeInfo, Signals } from '@frontier/contracts';
+import type { AssetSnapshot, FundRow, RegimeInfo, Signals } from '@frontier/contracts';
 import { useMarketData } from '@/lib/data';
-import { searchFunds, shortFundName } from '@/lib/funds';
+import { matchesQuery, searchFunds, shortFundName } from '@/lib/funds';
 import { CLASS_LABEL, SIGNAL_LABEL, classColor, pct } from '@/lib/format';
 import { useSettings } from '@/lib/store';
 import { cx, Skeleton } from '@/components/ui/primitives';
@@ -167,7 +167,13 @@ export function AssetPicker({
   const { data } = useMarketData();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const list = (data?.investable ?? []).filter((a) => !exclude.includes(a.meta.id) && (!filter || filter(a)));
+  const list = (data?.investable ?? []).filter(
+    (a) =>
+      !exclude.includes(a.meta.id) &&
+      (!filter || filter(a)) &&
+      matchesQuery(`${a.meta.symbol} ${a.meta.name} ${a.meta.short} ${a.meta.sector ?? ''}`, query),
+  );
+  const fundHits = useFundHits(query, [...exclude, ...list.map((a) => a.meta.id)], filter);
   const groups = new Map<string, AssetSnapshot[]>();
   for (const a of list) {
     const k =
@@ -200,7 +206,7 @@ export function AssetPicker({
           collisionPadding={12}
           className="z-50 w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-2xl"
         >
-          <Command label="Find an asset">
+          <Command label="Find an asset" shouldFilter={false}>
             <div className="flex items-center gap-2 border-b border-line px-3">
               <Search size={15} className="text-ink-3" />
               <Command.Input
@@ -212,7 +218,11 @@ export function AssetPicker({
               />
             </div>
             <Command.List className="max-h-80 overflow-y-auto p-1.5">
-              <Command.Empty className="p-4 text-center text-sm text-ink-3">No match.</Command.Empty>
+              {!list.length && !fundHits.length && (
+                <div className="p-4 text-center text-sm text-ink-3">
+                  {query.trim().length < 2 ? 'Type to search.' : 'No match.'}
+                </div>
+              )}
               {[...groups.entries()].map(([g, items]) => (
                 <Command.Group
                   key={g}
@@ -237,9 +247,7 @@ export function AssetPicker({
                 </Command.Group>
               ))}
               <FundResults
-                query={query}
-                exclude={[...exclude, ...list.map((a) => a.meta.id)]}
-                filter={filter}
+                hits={fundHits}
                 onSelect={(id) => {
                   onPick(id);
                   setOpen(false);
@@ -260,38 +268,48 @@ export function AssetPicker({
  * cmdk group listing catalogue mutual funds that match `query` (2+ chars).
  * Items are force-mounted: the ranking comes from searchFunds, not cmdk.
  */
-export function FundResults({
-  query,
-  onSelect,
-  exclude = [],
-  filter,
-  itemClassName,
-  headingClassName,
-}: {
-  query: string;
-  onSelect: (id: string) => void;
-  exclude?: string[];
-  filter?: (a: AssetSnapshot) => boolean;
-  itemClassName: string;
-  headingClassName: string;
-}) {
+export type FundHit = { row: FundRow; id: string };
+
+/** Catalogue funds matching `query` (2+ characters), as app asset ids. */
+export function useFundHits(
+  query: string,
+  exclude: string[] = [],
+  filter?: (a: AssetSnapshot) => boolean,
+  limit = 15,
+): FundHit[] {
   const { data } = useMarketData();
-  const hits = useMemo(() => {
+  const key = exclude.join('|');
+  return useMemo(() => {
     const funds = data?.funds;
     if (!funds) return [];
-    const skip = new Set(exclude);
-    return searchFunds(funds.rows, query, 30)
+    const skip = new Set(key ? key.split('|') : []);
+    return searchFunds(funds.rows, query, limit * 2)
       .map((row) => ({ row, id: funds.idByCode.get(row[0])! }))
       .filter(({ id }) => {
         const a = data!.assets.get(id);
         return !!a && !skip.has(id) && (!filter || filter(a));
       })
-      .slice(0, 15);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, query, exclude.join('|'), filter]);
+      .slice(0, limit);
+  }, [data, query, key, filter, limit]);
+}
+
+/** cmdk group listing catalogue mutual-fund hits. */
+export function FundResults({
+  hits,
+  onSelect,
+  itemClassName,
+  headingClassName,
+}: {
+  hits: FundHit[];
+  onSelect: (id: string) => void;
+  itemClassName: string;
+  headingClassName: string;
+}) {
+  const { data } = useMarketData();
   if (!hits.length) return null;
   return (
     <Command.Group
+      forceMount
       heading={`Mutual funds · ${data!.funds!.rows.length.toLocaleString()} searchable`}
       className={headingClassName}
     >
@@ -299,7 +317,7 @@ export function FundResults({
         <Command.Item
           key={id}
           forceMount
-          value={`fund ${row[0]} ${row[1]}`}
+          value={`fund ${row[0]}`}
           onSelect={() => onSelect(id)}
           className={itemClassName}
         >

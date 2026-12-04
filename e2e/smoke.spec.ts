@@ -14,6 +14,7 @@ const ROUTES: [string, RegExp][] = [
   ['./', /Invest with/],
   ['start', /What are you investing for/],
   ['portfolio', /starter mix/],
+  ['sips', /My SIPs/],
   ['optimize', /best mix/],
   ['simulate', /possible/],
   ['backtest', /real history/],

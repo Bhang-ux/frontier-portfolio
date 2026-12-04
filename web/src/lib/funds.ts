@@ -86,7 +86,7 @@ export function catalogAsset(row: FundRow): AssetSnapshot {
       region,
       currency: 'INR',
       sector: CATEGORY_TAIL(category),
-      description: `${CATEGORY_TAIL(category)} fund from ${house}. ${
+      description: `${CATEGORY_TAIL(category).replace(/\s*fund$/i, '')} fund from ${house}. ${
         plan === 'D'
           ? 'Direct plan — bought straight from the fund house, so it carries the lower fee.'
           : 'Regular plan — sold through a distributor; its fee includes their commission.'
@@ -162,6 +162,14 @@ const norm = (s: string) =>
     .replace(/[^a-z0-9 ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+/** True if every word of `query` appears in `text` (case- and punctuation-insensitive). */
+export function matchesQuery(text: string, query: string): boolean {
+  const words = norm(query).split(' ').filter(Boolean);
+  if (!words.length) return true;
+  const hay = ` ${norm(text)} `;
+  return words.every((w) => hay.includes(w));
+}
 
 /**
  * Rank catalogue funds for a free-text query: every query word must appear in
